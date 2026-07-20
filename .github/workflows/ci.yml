@@ -1,0 +1,108 @@
+# CI for the Terraform provider.
+#
+# Everything here runs with NO Starlink credentials. The unit tests use
+# httptest, and the acceptance tests run against an in-memory fake API, so the
+# whole suite is meaningful offline and nothing touches the live fleet.
+
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch: {}
+
+concurrency:
+  group: provider-ci-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Build and vet
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - run: go build ./...
+      - run: go vet ./...
+
+      # A drifted go.mod/go.sum breaks consumers, so fail rather than fix.
+      - name: Verify go.mod is tidy
+        run: |
+          go mod tidy
+          git diff --exit-code -- go.mod go.sum
+
+      - name: Verify formatting
+        run: |
+          unformatted="$(gofmt -l .)"
+          if [ -n "$unformatted" ]; then
+            echo "These files need gofmt:" >&2
+            echo "$unformatted" >&2
+            exit 1
+          fi
+
+  lint:
+    name: golangci-lint
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+      # v7 is required for golangci-lint v2; v6 rejects a v2 version string.
+      - uses: golangci/golangci-lint-action@v7
+        with:
+          version: v2.12.2
+
+  test:
+    name: Test
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      # The acceptance tests drive the real terraform CLI against the fake API,
+      # including the for_each and import paths, so the binary is required.
+      - uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_version: "1.13.5"
+          terraform_wrapper: false
+
+      - name: Unit tests
+        run: go test -race ./...
+
+      - name: Acceptance tests against the fake API
+        env:
+          TF_ACC: "1"
+        run: go test -timeout 20m ./...
+
+  docs:
+    name: Docs are up to date
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      # Registry documentation is generated, so a stale docs/ directory is a
+      # broken release waiting to happen.
+      - name: Regenerate and diff
+        run: |
+          go run github.com/hashicorp/terraform-plugin-docs/cmd/tfplugindocs generate --provider-name starlink
+          git diff --exit-code -- docs/ || {
+            echo "docs/ is out of date. Run tfplugindocs generate and commit the result." >&2
+            exit 1
+          }

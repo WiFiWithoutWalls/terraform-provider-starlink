@@ -1,0 +1,13 @@
+# Built provider binary
+terraform-provider-starlink
+!terraform-provider-starlink/
+
+# goreleaser output
+dist/
+
+# Terraform state / lock files from local acceptance runs
+*.tfstate
+*.tfstate.*
+.terraform/
+.terraform.lock.hcl
+crash.log

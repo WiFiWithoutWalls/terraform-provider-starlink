@@ -1,0 +1,48 @@
+# Terraform Registry release.
+#
+# Triggered by pushing a semver tag (v1.2.3). goreleaser builds the
+# multi-platform archives, writes SHA256SUMS, and GPG-signs it. The registry
+# rejects a release missing any of those, or whose signature does not verify
+# against the public key registered with the publisher account.
+#
+# REQUIRED SETUP (one time, see the README's publishing runbook):
+#   secret GPG_PRIVATE_KEY  ASCII-armoured private key used for signing
+#   secret PASSPHRASE       passphrase for that key
+#   The matching PUBLIC key must be registered at registry.terraform.io.
+
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: write
+
+jobs:
+  goreleaser:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - name: Import the signing key
+        uses: crazy-max/ghaction-import-gpg@v6
+        id: import_gpg
+        with:
+          gpg_private_key: ${{ secrets.GPG_PRIVATE_KEY }}
+          passphrase: ${{ secrets.PASSPHRASE }}
+
+      - uses: goreleaser/goreleaser-action@v6
+        with:
+          version: "~> v2"
+          args: release --clean
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GPG_FINGERPRINT: ${{ steps.import_gpg.outputs.fingerprint }}
